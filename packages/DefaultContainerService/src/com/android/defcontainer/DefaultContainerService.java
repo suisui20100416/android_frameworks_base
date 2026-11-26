@@ -287,7 +287,10 @@ public class DefaultContainerService extends IntentService {
                 final long availSize = stat.f_bavail * stat.f_bsize;
                 return new long[] { totalSize, availSize };
             } catch (ErrnoException e) {
-                throw new IllegalStateException(e);
+                // lte26007: per-app mount namespace 下的 emulated 视图 statvfs
+                // 可能 ENOENT, 返回 0 容量避免 Settings 崩溃
+                Slog.w(TAG, "getFileSystemStats FAILED path=[" + path + "] err=" + e);
+                return new long[] { 0, 0 };
             }
         }
 

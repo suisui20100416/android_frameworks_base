@@ -2733,10 +2733,13 @@ public class WifiStateMachine extends StateMachine {
                         }
 
                         try {
-                            // A runtime crash can leave the interface up and
-                            // this affects connectivity when supplicant starts up.
-                            // Ensure interface is down before a supplicant start.
-                            mNwService.setInterfaceDown(mInterfaceName);
+                            // Leadcore LC1860 (lte26007): bcmdhd powers the chip off on
+                            // ifdown (dhd_stop -> wl_android_wifi_off); bringing the
+                            // interface back up re-powers it and the SDIO re-init times
+                            // out (-35 ENOMEDIUM), so supplicant never starts. The
+                            // interface is already up from driver probe - do NOT down it.
+                            // A runtime crash leaving the interface up does not affect
+                            // supplicant startup (it brings the iface up itself).
                             // Set privacy extensions
                             mNwService.setInterfaceIpv6PrivacyExtensions(mInterfaceName, true);
 
