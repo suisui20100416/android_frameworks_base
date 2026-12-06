@@ -20,6 +20,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
@@ -459,7 +460,13 @@ public class NetworkControllerImpl extends BroadcastReceiver
 
     @VisibleForTesting
     protected void updateNoSims() {
-        boolean hasNoSims = mHasMobileDataFeature && mMobileSignalControllers.size() == 0;
+        // AGS-W09 等 WiFi-only 平板（无 android.hardware.telephony）没有 SIM
+        // 槽，但 QCOM 电话栈仍会注册 MOBILE 网络类型（mHasMobileDataFeature
+        // 为 true）且无 subscription，导致状态栏常驻"无卡"图标。以
+        // FEATURE_TELEPHONY 判据抑制。
+        boolean hasNoSims = mHasMobileDataFeature && mMobileSignalControllers.size() == 0
+                && mContext.getPackageManager().hasSystemFeature(
+                        PackageManager.FEATURE_TELEPHONY);
         if (hasNoSims != mHasNoSims) {
             mHasNoSims = hasNoSims;
             mCallbackHandler.setNoSims(mHasNoSims);

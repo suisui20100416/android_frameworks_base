@@ -1358,13 +1358,19 @@ public class LegacyMetadataMapper {
             Range<Integer>[] availableFpsRange = c.
                     get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
 
-            // Pick FPS range with highest max value, tiebreak on higher min value
+            // CM_AGS_W09: 选择 upper 最高且 lower 最低的帧率范围，而不是
+            // AOSP 原来的「upper 最高、lower 最高」。华为 HAL1 在
+            // [30000,30000] 固定 30fps 下会把 AE 最长曝光钳制在 1/30s，
+            // 暗光场景 SmartAE 出现 T:33 打满而 currentY 远低于 target
+            // 仍 isAEStable 的欠曝（比 HAL1 模式暗约 2.7EV）。HAL1 默认
+            // 使用 (7000,30000)，这里对齐该行为，使 Camera2 通道的 AE
+            // 可以拉长曝光。
             Range<Integer> bestRange = availableFpsRange[0];
             for (Range<Integer> r : availableFpsRange) {
                 if (bestRange.getUpper() < r.getUpper()) {
                     bestRange = r;
                 } else if (bestRange.getUpper() == r.getUpper() &&
-                        bestRange.getLower() < r.getLower()) {
+                        bestRange.getLower() > r.getLower()) {
                     bestRange = r;
                 }
             }

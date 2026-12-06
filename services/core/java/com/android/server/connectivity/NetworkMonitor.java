@@ -85,10 +85,14 @@ public class NetworkMonitor extends StateMachine {
     // Default configuration values for captive portal detection probes.
     // TODO: append a random length parameter to the default HTTPS url.
     // TODO: randomize browser version ids in the default User-Agent String.
-    private static final String DEFAULT_HTTPS_URL     = "https://www.google.com/generate_204";
+    // 国内网络访问 Google 的连接检测服务器不可达，WiFi 会错误显示"无互联网"
+    // （状态栏 WiFi 感叹号）。改用小米的公共 generate_204 端点。
+    private static final String DEFAULT_HTTPS_URL     =
+            "https://connect.rom.miui.com/generate_204";
     private static final String DEFAULT_HTTP_URL      =
-            "http://connectivitycheck.gstatic.com/generate_204";
-    private static final String DEFAULT_FALLBACK_URL  = "http://www.google.com/gen_204";
+            "http://connect.rom.miui.com/generate_204";
+    private static final String DEFAULT_FALLBACK_URL  =
+            "http://connect.rom.miui.com/generate_204";
     private static final String DEFAULT_USER_AGENT    = "Mozilla/5.0 (X11; Linux x86_64) "
                                                       + "AppleWebKit/537.36 (KHTML, like Gecko) "
                                                       + "Chrome/52.0.2743.82 Safari/537.36";
@@ -266,8 +270,9 @@ public class NetworkMonitor extends StateMachine {
 
         mIsCaptivePortalCheckEnabled = Settings.Global.getInt(mContext.getContentResolver(),
                 Settings.Global.CAPTIVE_PORTAL_DETECTION_ENABLED, 1) == 1;
+        // 默认走 HTTP 探测（MIUI 端点 http://connect.rom.miui.com/generate_204）
         mUseHttps = Settings.Global.getInt(mContext.getContentResolver(),
-                Settings.Global.CAPTIVE_PORTAL_USE_HTTPS, 1) == 1;
+                Settings.Global.CAPTIVE_PORTAL_USE_HTTPS, 0) == 1;
 
         start();
     }

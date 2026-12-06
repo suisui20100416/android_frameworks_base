@@ -23,7 +23,9 @@
 
 #include <ScopedUtfChars.h>
 
+#include <dlfcn.h>
 #include <limits.h>
+#include <string.h>
 
 #include <android_runtime/AndroidRuntime.h>
 #include <android_runtime/Log.h>
@@ -101,16 +103,52 @@ void android_server_PowerManagerService_userActivity(nsecs_t eventTime, int32_t 
 
 // ----------------------------------------------------------------------------
 
+// CM_AGS_W09: 优先加载设备自定义 power HAL（三档 profile + governor 切换），
+// 加载失败时回退 libhardware 默认（官方 power.qcom.so）。
+// 注意：7.1 linker namespace 不允许 system_server dlopen
+// /system/lib64/hw 下的库（classloader-namespace 仅允许 /system/lib64
+// 顶层），因此模块安装到 /system/lib{,64}/power.agsw09.so。
+static void* gAgsw09PowerHandle;
+static const struct hw_module_t* load_agsw09_power_module() {
+    static const char* paths[] = {
+        "/system/lib64/power.agsw09.so",
+        "/system/lib/power.agsw09.so",
+    };
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+        void* handle = dlopen(paths[i], RTLD_NOW);
+        if (handle == NULL) {
+            continue;
+        }
+        const struct hw_module_t* mod = static_cast<const struct hw_module_t*>(
+                dlsym(handle, HAL_MODULE_INFO_SYM_AS_STR));
+        if (mod != NULL && mod->id != NULL &&
+                strcmp(mod->id, POWER_HARDWARE_MODULE_ID) == 0) {
+            gAgsw09PowerHandle = handle;
+            return mod;
+        }
+        dlclose(handle);
+    }
+    return NULL;
+}
+
 static void nativeInit(JNIEnv* env, jobject obj) {
     gPowerManagerServiceObj = env->NewGlobalRef(obj);
 
-    status_t err = hw_get_module(POWER_HARDWARE_MODULE_ID,
-            (hw_module_t const**)&gPowerModule);
-    if (!err) {
-        gPowerModule->init(gPowerModule);
+    const struct hw_module_t* agsw09_module = load_agsw09_power_module();
+    if (agsw09_module != NULL) {
+        ALOGI("Using AGS-W09 power HAL");
+        gPowerModule = const_cast<struct power_module*>(
+                reinterpret_cast<const struct power_module*>(agsw09_module));
     } else {
-        ALOGE("Couldn't load %s module (%s)", POWER_HARDWARE_MODULE_ID, strerror(-err));
+        status_t err = hw_get_module(POWER_HARDWARE_MODULE_ID,
+                (hw_module_t const**)&gPowerModule);
+        if (err) {
+            ALOGE("Couldn't load %s module (%s)", POWER_HARDWARE_MODULE_ID,
+                    strerror(-err));
+            return;
+        }
     }
+    gPowerModule->init(gPowerModule);
 }
 
 static void nativeAcquireSuspendBlocker(JNIEnv *env, jclass /* clazz */, jstring nameStr) {

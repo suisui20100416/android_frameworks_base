@@ -47,6 +47,26 @@ public class LegacyRequestMapper {
     /** Default quality for android.jpeg.quality, android.jpeg.thumbnailQuality */
     private static final byte DEFAULT_JPEG_QUALITY = 85;
 
+    // CM_AGS_W09: Snap Camera2 设置项 -> 华为 HAL1 vendor 参数。
+    // 使用华为 HAL 已注册的 vendor tag（未注册的自定义 key 会在
+    // CameraMetadataNative.getTag 抛 IllegalArgumentException）。
+    // 仅 Snap CaptureModule 设置这些 tag；未设置时对其它应用无影响。
+    public static final CaptureRequest.Key<Byte> SNAPCAM_SHARPNESS =
+            new CaptureRequest.Key<>("com.huawei.capture.metadata.sharpnessValue", Byte.class);
+    public static final CaptureRequest.Key<Byte> SNAPCAM_CONTRAST =
+            new CaptureRequest.Key<>("com.huawei.capture.metadata.constrastValue", Byte.class);
+    public static final CaptureRequest.Key<Byte> SNAPCAM_SATURATION =
+            new CaptureRequest.Key<>("com.huawei.capture.metadata.saturationValue", Byte.class);
+    public static final CaptureRequest.Key<Byte> SNAPCAM_METERING =
+            new CaptureRequest.Key<>("com.huawei.capture.metadata.meteringMode", Byte.class);
+    public static final CaptureRequest.Key<Byte> SNAPCAM_BRIGHTNESS =
+            new CaptureRequest.Key<>("com.huawei.capture.metadata.brightnessValue", Byte.class);
+
+    /** 与华为 HAL1 auto-exposure-values 的顺序一致 */
+    private static final String[] SNAPCAM_METERING_MODES = {
+            "frame-average", "center-weighted", "spot-metering",
+            "center-weighted-adv", "spot-metering-adv"};
+
     /**
      * Set the legacy parameters using the {@link LegacyRequest legacy request}.
      *
@@ -451,6 +471,34 @@ public class LegacyRequestMapper {
                     mode != NOISE_REDUCTION_MODE_HIGH_QUALITY) {
                 Log.w(TAG, "convertRequestToMetadata - Ignoring unsupported " +
                         "noiseReduction.mode = " + mode);
+            }
+        }
+
+        /*
+         * CM_AGS_W09: Snap 设置项透传华为 HAL1 vendor 参数
+         * （锐度/对比度/饱和度/测光）。
+         */
+        {
+            Byte sharpness = request.get(SNAPCAM_SHARPNESS);
+            if (sharpness != null) {
+                params.set("sharpness", Byte.toString(sharpness));
+            }
+            Byte contrast = request.get(SNAPCAM_CONTRAST);
+            if (contrast != null) {
+                params.set("contrast", Byte.toString(contrast));
+            }
+            Byte saturation = request.get(SNAPCAM_SATURATION);
+            if (saturation != null) {
+                params.set("saturation", Byte.toString(saturation));
+            }
+            Byte brightness = request.get(SNAPCAM_BRIGHTNESS);
+            if (brightness != null) {
+                params.set("brightness", Byte.toString(brightness));
+            }
+            Byte metering = request.get(SNAPCAM_METERING);
+            if (metering != null && metering >= 0 &&
+                    metering < SNAPCAM_METERING_MODES.length) {
+                params.set("auto-exposure", SNAPCAM_METERING_MODES[metering]);
             }
         }
     }

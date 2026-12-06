@@ -23,6 +23,7 @@ import java.util.Objects;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.content.res.TypedArray;
 import android.net.ConnectivityManager;
 import android.net.wifi.WifiManager;
@@ -188,7 +189,13 @@ public class CarrierText extends TextView {
             }
         }
         if (allSimsMissing) {
-            if (N != 0) {
+            if (!getContext().getPackageManager().hasSystemFeature(
+                    PackageManager.FEATURE_TELEPHONY)) {
+                // WiFi-only 平板（无电话硬件/SIM 槽，如 AGS-W09）不应显示
+                // "No SIM card" 蜂窝提示。用 FEATURE_TELEPHONY 判据，不受
+                // 电话栈把 MOBILE 类型注册进 ConnectivityService 的影响。
+                displayText = null;
+            } else if (N != 0) {
                 // Shows "No SIM card | Emergency calls only" on devices that are voice-capable.
                 // This depends on mPlmn containing the text "Emergency calls only" when the radio
                 // has some connectivity. Otherwise, it should be null or empty and just show

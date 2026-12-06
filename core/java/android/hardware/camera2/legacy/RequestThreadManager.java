@@ -193,6 +193,18 @@ public class RequestThreadManager {
                     mDeviceState.setError(
                             CameraDeviceImpl.CameraDeviceCallbacks.ERROR_CAMERA_DISCONNECTED);
                 } break;
+                case Camera.CAMERA_ERROR_SERVER_DIED: {
+                    // CM_AGS_W09: 华为 HAL 在拍照的 buffer divert 阶段会
+                    // 上报假的 SERVER_DIED (100)：mm-camera 打印
+                    // "MCT_BUS_MSG_SEND_HW_ERROR"/"DAEMON DIED" 后实际
+                    // JPEG 仍正常生成。若此处按致命错误把 CameraDevice
+                    // 置为 ERROR，后续所有 capture 都会被状态机拒绝
+                    // （"Cannot call capture while in state: 0"），表现为
+                    // 按一次快门后相机永久卡死。这里只记录不改变状态；
+                    // 若 HAL 真的退出，JPEG/请求 4 秒超时后的 failAll
+                    // 会走 onCaptureFailed 恢复流程。
+                    Log.w(TAG, "Ignoring spurious CAMERA_ERROR_SERVER_DIED from HAL");
+                } break;
                 default:  {
                     Log.e(TAG, "Received error " + i + " from the Camera1 ErrorCallback");
                     mDeviceState.setError(
@@ -640,6 +652,9 @@ public class RequestThreadManager {
     }
 
     // Calculate the highest FPS range supported
+    // CM_AGS_W09: upper 同为最高时取 lower 更小的范围（如 7000,30000 而
+    // 非 30000,30000），否则华为 HAL1 会把 AE 曝光时间钳在 1/30s 造成暗光
+    // 欠曝。与 LegacyMetadataMapper.createRequestTemplate 的选择策略一致。
     private int[] getPhotoPreviewFpsRange(List<int[]> frameRates) {
         if (frameRates.size() == 0) {
             Log.e(TAG, "No supported frame rates returned!");
@@ -653,7 +668,7 @@ public class RequestThreadManager {
         for (int[] rate : frameRates) {
             int minFps = rate[Camera.Parameters.PREVIEW_FPS_MIN_INDEX];
             int maxFps = rate[Camera.Parameters.PREVIEW_FPS_MAX_INDEX];
-            if (maxFps > bestMax || (maxFps == bestMax && minFps > bestMin)) {
+            if (maxFps > bestMax || (maxFps == bestMax && minFps < bestMin)) {
                 bestMin = minFps;
                 bestMax = maxFps;
                 bestIndex = index;
