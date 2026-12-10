@@ -325,6 +325,7 @@ public class UsbDeviceManager {
         private boolean mSinkPower;
         private boolean mConfigured;
         private boolean mUsbDataUnlocked;
+        private boolean mUsbDataUnlock;
         private String mCurrentFunctions;
         private boolean mCurrentFunctionsApplied;
         private UsbAccessory mCurrentAccessory;
@@ -346,8 +347,16 @@ public class UsbDeviceManager {
                 mAdbEnabled = UsbManager.containsFunction(getDefaultFunctions(),
                         UsbManager.USB_FUNCTION_ADB);
                 setEnabledFunctions(null, false);
-                if (mContext.getResources().getBoolean(
-                        com.android.internal.R.bool.config_usb_data_unlock)) {
+                mUsbDataUnlock = mContext.getResources().getBoolean(
+                        com.android.internal.R.bool.config_usb_data_unlock);
+                if (!mUsbDataUnlock) {
+                    // 设备不支持 USB 数据解锁保护；MTP/PTP 数据始终可用。
+                    // 原逻辑仅在该资源为 true 时置 mUsbDataUnlocked，非 Nexus
+                    // 类设备（资源为 false）连接后广播 unlocked=false，
+                    // MediaProvider 的 MtpService 不会挂载任何存储，表现为
+                    // 电脑能识别 MTP 设备但看不到文件。
+                    mUsbDataUnlocked = true;
+                } else {
                     boolean mtpEnable = UsbManager.containsFunction(getDefaultFunctions(),
                             UsbManager.USB_FUNCTION_MTP);
                     boolean ptpEnable = UsbManager.containsFunction(getDefaultFunctions(),
@@ -740,8 +749,10 @@ public class UsbDeviceManager {
                 case MSG_UPDATE_STATE:
                     mConnected = (msg.arg1 == 1);
                     mConfigured = (msg.arg2 == 1);
-                    if (!mConnected) {
-                        // When a disconnect occurs, relock access to sensitive user data
+                    if (!mConnected && mUsbDataUnlock) {
+                        // 仅支持 USB 数据解锁保护的设备在断开时重新锁定；
+                        // 不支持该保护的设备（mUsbDataUnlock=false）保持数据可用，
+                        // 否则重新连接后 MtpService 不会挂载存储。
                         mUsbDataUnlocked = false;
                     }
                     updateUsbNotification();
@@ -808,7 +819,8 @@ public class UsbDeviceManager {
                             Slog.v(TAG, "Current user switched to " + mCurrentUser
                                     + "; resetting USB host stack for MTP or PTP");
                             // avoid leaking sensitive data from previous user
-                            mUsbDataUnlocked = false;
+                            // （不支持 USB 数据解锁保护的设备保持数据可用）
+                            mUsbDataUnlocked = !mUsbDataUnlock;
                             setEnabledFunctions(mCurrentFunctions, true);
                         }
                         mCurrentUser = msg.arg1;

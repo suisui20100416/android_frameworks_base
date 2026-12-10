@@ -27,6 +27,10 @@
 #include <hardware/lights.h>
 
 #include <stdio.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+#include <string.h>
 
 namespace android
 {
@@ -165,10 +169,37 @@ static void setLight_native(JNIEnv* /* env */, jobject /* clazz */, jlong ptr,
     }
 }
 
+static void writeLed(const char* path, int value)
+{
+    int fd = open(path, O_WRONLY);
+    if (fd >= 0) {
+        char buf[16];
+        int len = snprintf(buf, sizeof(buf), "%d", value);
+        if (write(fd, buf, len) < 0) {
+            ALOGW("write %s failed: %s", path, strerror(errno));
+        }
+        close(fd);
+    }
+}
+
+// 指示灯（gpio-leds 红/绿双色）：直接把 ARGB 的 R/G 分量写到
+// /sys/class/leds/{red,green}/brightness。厂商 lights HAL（qdlights）
+// 在无 modem 的 Wi-Fi 机型上 QMI 路径失败且阻塞约 4.5 秒，故 LED
+// 类灯光绕过 HAL。init.qcom.rc 已把节点权限放开给 system。
+static void setSysfsLed(JNIEnv* /* env */, jobject /* clazz */, jlong /* ptr */,
+        jint /* light */, jint colorARGB)
+{
+    int red = (colorARGB >> 16) & 0xFF;
+    int green = (colorARGB >> 8) & 0xFF;
+    writeLed("/sys/class/leds/red/brightness", red);
+    writeLed("/sys/class/leds/green/brightness", green);
+}
+
 static const JNINativeMethod method_table[] = {
     { "init_native", "()J", (void*)init_native },
     { "finalize_native", "(J)V", (void*)finalize_native },
     { "setLight_native", "(JIIIIIIII)V", (void*)setLight_native },
+    { "setSysfsLed", "(JII)V", (void*)setSysfsLed },
 };
 
 int register_android_server_LightsService(JNIEnv *env)

@@ -39,6 +39,100 @@ public class LightsService extends SystemService {
     final LightImpl mLights[] = new LightImpl[LightsManager.LIGHT_ID_COUNT];
     private boolean mVrModeEnabled;
 
+    // ---- gpio-leds 红/绿双色指示灯集中仲裁 ----
+    // 电池灯（BATTERY）与通知灯（NOTIFICATIONS）共享同一个物理 LED，
+    // 各自独立闪烁会互相覆盖（实测电池灯只闪一次就熄灭）。这里统一
+    // 保存两个逻辑灯的状态，按「通知灯优先」合并后输出到 sysfs。
+    // gpio-leds 没有 timer trigger，闪烁用 Handler 定时切换 brightness。
+    private static final int MSG_LED_TICK = 3;
+    private int mBatteryLedColor;
+    private boolean mBatteryLedFlashing;
+    private int mBatteryLedOnMS;
+    private int mBatteryLedOffMS;
+    private int mNotificationLedColor;
+    private boolean mNotificationLedFlashing;
+    private int mNotificationLedOnMS;
+    private int mNotificationLedOffMS;
+    private boolean mLedPhaseOn;
+
+    private void updateLedState(int id, int color, int mode, int onMS, int offMS) {
+        final boolean flashing = (mode == Light.LIGHT_FLASH_TIMED
+                || mode == Light.LIGHT_FLASH_HARDWARE);
+        final int on = onMS > 0 ? onMS : 1000;
+        final int off = offMS > 0 ? offMS : 1000;
+        if (id == LightsManager.LIGHT_ID_BATTERY) {
+            mBatteryLedColor = color;
+            mBatteryLedFlashing = flashing;
+            mBatteryLedOnMS = on;
+            mBatteryLedOffMS = off;
+        } else {
+            mNotificationLedColor = color;
+            mNotificationLedFlashing = flashing;
+            mNotificationLedOnMS = on;
+            mNotificationLedOffMS = off;
+        }
+        applyLedState();
+    }
+
+    private void applyLedState() {
+        mH.removeMessages(MSG_LED_TICK);
+        final int color;
+        final boolean flashing;
+        final int onMS;
+        final int offMS;
+        if (mNotificationLedColor != 0) {
+            color = mNotificationLedColor;
+            flashing = mNotificationLedFlashing;
+            onMS = mNotificationLedOnMS;
+            offMS = mNotificationLedOffMS;
+        } else {
+            color = mBatteryLedColor;
+            flashing = mBatteryLedFlashing;
+            onMS = mBatteryLedOnMS;
+            offMS = mBatteryLedOffMS;
+        }
+        if (color == 0) {
+            mLedPhaseOn = false;
+            setSysfsLed(mNativePointer, 0, 0);
+            return;
+        }
+        mLedPhaseOn = true;
+        setSysfsLed(mNativePointer, 0, color);
+        if (flashing) {
+            mH.sendMessageDelayed(Message.obtain(mH, MSG_LED_TICK), onMS);
+        }
+    }
+
+    private void onLedTick() {
+        final int color;
+        final boolean flashing;
+        final int onMS;
+        final int offMS;
+        if (mNotificationLedColor != 0) {
+            color = mNotificationLedColor;
+            flashing = mNotificationLedFlashing;
+            onMS = mNotificationLedOnMS;
+            offMS = mNotificationLedOffMS;
+        } else {
+            color = mBatteryLedColor;
+            flashing = mBatteryLedFlashing;
+            onMS = mBatteryLedOnMS;
+            offMS = mBatteryLedOffMS;
+        }
+        if (color == 0 || !flashing) {
+            applyLedState();
+            return;
+        }
+        mLedPhaseOn = !mLedPhaseOn;
+        if (mLedPhaseOn) {
+            setSysfsLed(mNativePointer, 0, color);
+            mH.sendMessageDelayed(Message.obtain(mH, MSG_LED_TICK), onMS);
+        } else {
+            setSysfsLed(mNativePointer, 0, 0);
+            mH.sendMessageDelayed(Message.obtain(mH, MSG_LED_TICK), offMS);
+        }
+    }
+
     private final class LightImpl extends Light {
 
         private LightImpl(int id) {
@@ -150,15 +244,33 @@ public class LightsService extends SystemService {
                 mLastBrightnessMode = mBrightnessMode;
                 mBrightnessMode = brightnessMode;
                 mModesUpdate = false;
-                Trace.traceBegin(Trace.TRACE_TAG_POWER, "setLight(" + mId + ", 0x"
-                        + Integer.toHexString(color) + ")");
-                try {
-                    setLight_native(mNativePointer, mId, color, mode, onMS, offMS, brightnessMode,
-                            mBrightnessLevel, mMultipleLeds ? 1 : 0);
-                } finally {
-                    Trace.traceEnd(Trace.TRACE_TAG_POWER);
+                final int id = mId;
+                // 指示灯（电池灯/通知灯等）直接用 gpio-leds sysfs 控制：
+                // vendor lights HAL（qdlights）在无 modem 的 Wi-Fi 机型上
+                // 走 QMI 失败且每次阻塞约 4.5 秒。背光等仍走 vendor HAL。
+                if (id == LightsManager.LIGHT_ID_BATTERY
+                        || id == LightsManager.LIGHT_ID_NOTIFICATIONS
+                        || id == LightsManager.LIGHT_ID_ATTENTION
+                        || id == LightsManager.LIGHT_ID_BLUETOOTH
+                        || id == LightsManager.LIGHT_ID_WIFI) {
+                    setLedLocked(color, mode, onMS, offMS);
+                } else {
+                    Trace.traceBegin(Trace.TRACE_TAG_POWER, "setLight(" + id + ", 0x"
+                            + Integer.toHexString(color) + ")");
+                    try {
+                        setLight_native(mNativePointer, id, color, mode, onMS, offMS,
+                                brightnessMode, mBrightnessLevel, mMultipleLeds ? 1 : 0);
+                    } finally {
+                        Trace.traceEnd(Trace.TRACE_TAG_POWER);
+                    }
                 }
             }
+        }
+
+        // 指示灯状态统一交给 LightsService 集中仲裁（电池灯与通知灯
+        // 共享同一个物理红/绿 LED，两个逻辑灯各自闪烁会互相覆盖）。
+        private void setLedLocked(int color, int mode, int onMS, int offMS) {
+            updateLedState(mId, color, mode, onMS, offMS);
         }
 
         private int mId;
@@ -257,8 +369,12 @@ public class LightsService extends SystemService {
     private Handler mH = new Handler() {
         @Override
         public void handleMessage(Message msg) {
-            LightImpl light = (LightImpl)msg.obj;
-            light.stopFlashing();
+            if (msg.what == MSG_LED_TICK) {
+                onLedTick();
+            } else {
+                LightImpl light = (LightImpl)msg.obj;
+                light.stopFlashing();
+            }
         }
     };
 
@@ -268,6 +384,9 @@ public class LightsService extends SystemService {
     static native void setLight_native(long ptr, int light, int color, int mode,
             int onMS, int offMS, int brightnessMode, int brightnessLevel,
             int mMultipleLeds);
+
+    // 直接写 /sys/class/leds/{red,green}/brightness（gpio-leds 双色指示灯）
+    static native void setSysfsLed(long ptr, int light, int color);
 
     private long mNativePointer;
 }
