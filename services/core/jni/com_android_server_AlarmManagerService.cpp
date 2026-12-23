@@ -319,13 +319,20 @@ static void log_timerfd_create_error(clockid_t id)
             ALOGE("kernel missing required commits:");
             ALOGE("https://git.kernel.org/cgit/linux/kernel/git/torvalds/linux.git/commit/?id=6cffe00f7d4e24679eae6b7aae4caaf915288256");
             ALOGE("https://git.kernel.org/cgit/linux/kernel/git/torvalds/linux.git/commit/?id=11ffa9d6065f344a9bd769a2452f26f2f671e5f8");
-            LOG_ALWAYS_FATAL("kernel does not support timerfd_create() with alarm timers");
+            /* lte26007: the Leadcore 3.10 kernel lacks alarmtimer support
+             * (CLOCK_{REALTIME,BOOTTIME}_ALARM -> EINVAL).  LOG_ALWAYS_FATAL
+             * here put system_server in a SIGABRT restart loop exactly at
+             * StartAlarmManagerService on every boot.  Degrade to a warning:
+             * the caller falls back to a plain CLOCK_MONOTONIC timerfd, so the
+             * device just loses RTC-anchored / suspend-aware alarm wakeups. */
+            ALOGE("kernel does not support timerfd_create() with alarm timers; using monotonic fallback");
             break;
 
         case CLOCK_BOOTTIME:
             ALOGE("kernel missing required commit:");
             ALOGE("https://git.kernel.org/cgit/linux/kernel/git/torvalds/linux.git/commit/?id=4a2378a943f09907fb1ae35c15de917f60289c14");
-            LOG_ALWAYS_FATAL("kernel does not support timerfd_create(CLOCK_BOOTTIME)");
+            /* lte26007: same degradation as above. */
+            ALOGE("kernel does not support timerfd_create(CLOCK_BOOTTIME); using monotonic fallback");
             break;
 
         default:
@@ -352,11 +359,19 @@ static jlong android_server_AlarmManagerService_init(JNIEnv*, jobject)
         fds[i] = timerfd_create(android_alarm_to_clockid[i], TFD_NONBLOCK);
         if (fds[i] < 0) {
             log_timerfd_create_error(android_alarm_to_clockid[i]);
-            close(epollfd);
-            for (size_t j = 0; j < i; j++) {
-                close(fds[j]);
+            /* lte26007: fall back to a plain monotonic timerfd instead of
+             * aborting the whole system_server -- the Leadcore 3.10 kernel
+             * has no alarmtimer class.  Alarm semantics degrade to
+             * non-wakeup/non-RTC-anchored, but the system boots. */
+            fds[i] = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK);
+            if (fds[i] < 0) {
+                ALOGE("monotonic timerfd fallback failed: %s", strerror(errno));
+                close(epollfd);
+                for (size_t j = 0; j < i; j++) {
+                    close(fds[j]);
+                }
+                return 0;
             }
-            return 0;
         }
     }
 
